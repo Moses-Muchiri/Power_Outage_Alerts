@@ -1,0 +1,64 @@
+name: Daily outage report
+
+# Every evening: read KPLC's planned-interruption notices from the last three weeks and send the
+# report for tomorrow (and the rest of the published schedule) to Telegram. A second, later run
+# is the backup: it sends only when the first scheduled run of the day did not succeed, since
+# GitHub sometimes delays or drops scheduled runs.
+
+on:
+  schedule:
+    - cron: "17 16 * * *" # 19:17 Nairobi
+    - cron: "41 17 * * *" # 20:41 Nairobi, the backup
+  workflow_dispatch: # "Run workflow" on the Actions tab always sends
+
+permissions:
+  actions: write # read this workflow's runs, and keep its schedule enabled
+  contents: read
+
+concurrency:
+  group: daily-outage-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Has tonight's report gone already?
+        id: done
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          today=$(TZ=Africa/Nairobi date +%F)
+          sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow daily.yml --event schedule \
+            --status success --limit 20 --json createdAt \
+            --jq "[.[] | select((.createdAt | fromdate + 10800 | strftime(\"%Y-%m-%d\")) == \"$today\")] | length")
+          echo "sent=$sent" >> "$GITHUB_OUTPUT"
+          echo "successful scheduled runs earlier today (Nairobi): $sent"
+
+      - uses: actions/checkout@v5
+        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+
+      - name: Install
+        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -r requirements.txt
+
+      - name: Read KPLC's notices and send the report
+        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          OUTAGE_AREAS: ${{ secrets.OUTAGE_AREAS }}
+        run: .venv/bin/python -m outage_alerts
+
+      # GitHub pauses a public repository's schedules after 60 days without activity; re-enabling
+      # the workflow from its own run keeps it going (the API route, no dummy commits).
+      - name: Keep the schedule enabled
+        if: always() && github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/daily.yml/enable"

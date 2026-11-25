@@ -1,25 +1,70 @@
 # Power_Outage_Alerts
 
-This project monitors the KPLC Twitter page for preplanned power outages and sends alerts via Telegram. It uses pre-existing cookies for authentication but soon, I'll incorporate an automated cookie generator plus traditional authentication.I will also soon be updating it with better OCR and various ML intergrations.
+A Telegram bot that tells you every evening whether Kenya Power (KPLC) has a planned power
+interruption for your areas tomorrow, and what else the published schedule holds for them.
+
+It reads KPLC's own notices: the weekly **Power Maintenance Notice** and any **Special Power Supply
+Interruption Notice** on [kplc.co.ke/customer-support](https://www.kplc.co.ke/customer-support#powerschedule).
+They are text PDFs, so there is no browser, no X/Twitter login and no OCR. It runs free on GitHub
+Actions (standard runners cost nothing in a public repository); nothing runs on your own machine.
+
+## What a report looks like
+
+> ⚡ **KPLC planned outages** · Wed 21 Oct
+>
+> ⚠️ **Tomorrow, Thu 22 Oct**
+> • **PART OF SPRING VALLEY**, 9.00 A.M. – 5.00 P.M. (names Spring Valley)
+>   *Peponi Rd, Eldama Park, Peponi Gardens, Part of Spring Valley Rd & adjacent customers.*
+>
+> Nothing else listed for your areas through Sat 24 Oct.
+>
+> Read: Power Maintenance Notice - 15.10.2026, …
+
+It sends an all-clear only when it has read every recent notice and the published schedule
+reaches tomorrow. Otherwise it says why: the site was down, a notice wouldn't read, or this week's
+notice isn't out yet. If an area is named but its date is mistyped beyond repair, it still tells
+you and links the notice.
+
+## How it matches
+
+KPLC spells places several ways (one notice heads a block "ARGWINGS KODHEK" and lists "Part of
+Arwings Kodhek"). Each area takes aliases, words are compared ignoring case, accents, punctuation and
+spaces, and names of 9 letters or more may differ by a letter (two from 14). Shorter names must
+match exactly, so "Ruaka" never meets "Ruiru". A month KPLC mistyped
+("Saturday 14.14.2026") is recovered from the weekday and the notice's own date.
 
 ## Setup
 
-### Prerequisites
-- Python 3.x.
-- A Telegram bot token from [BotFather](https://core.telegram.org/bots#6-botfather), plus the relevant chat_id.
+1. **Make the bot.** In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, and
+   follow it. Keep the token it gives you. Then open your new bot and send it `/start` (a bot can't
+   message you first).
+2. **Add three repository secrets** (Settings → Secrets and variables → Actions → New repository
+   secret):
+   - `TELEGRAM_BOT_TOKEN`: the token from BotFather.
+   - `TELEGRAM_CHAT_ID`: your Telegram user id for a private chat, or a group's id.
+   - `OUTAGE_AREAS`: your areas, `;` between areas and `|` between spellings of one area, e.g.
+     `Kahawa West; Spring Valley|Springvalley; Two Rivers|2 Rivers`.
+     They stay secret: the public logs show only how many notices were read.
+3. **Try it**: Actions → *Daily outage report* → *Run workflow*. A manual run always sends.
 
-### Installation Steps
+It then runs at 19:17 Nairobi time every day. A backup run at 20:41 sends only if the first
+didn't succeed. A failed run (Telegram refused, or KPLC unreachable) turns red, and GitHub
+emails you.
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/Moses-Muchiri/Power_Outage_Alerts.git
-   cd Power_Outage_Alerts
-   ```
-2. **Install all the necessary dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. **Run the application**:
-   ```bash
-   python app.py
-   ```
+## Run it locally
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West; Spring Valley"
+.venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --today 2026-11-26
+.venv/bin/python -m pytest -q
+```
+
+## Limits
+
+- Planned interruptions only: faults and emergency outages are never announced ahead.
+- It reads what KPLC publishes on its site. A notice posted only on X is missed.
+- GitHub can start a scheduled run late or skip one at busy times; the backup run covers that.
+
+The first version (Selenium, an X cookie and Tesseract OCR) lives in this repository's history,
+commit `f00be69`.

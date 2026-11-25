@@ -1,0 +1,18 @@
+[project]
+name = "power-outage-alerts"
+version = "2.0.0"
+description = "KPLC planned power interruptions for your areas, reported daily on Telegram"
+requires-python = ">=3.11"
+dependencies = ["pdfminer.six", "requests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "RUF"]
+# KPLC writes en dashes and curly quotes; the parser and its tests must too.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

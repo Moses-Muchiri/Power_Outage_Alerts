@@ -16,6 +16,7 @@ env/
 
 #Text Files
 *.txt
+!requirements-dev.txt
 !requirements.txt
 
 #Image Files
@@ -23,3 +24,8 @@ env/
 *.jpeg
 *.png
 *.gif
+
+# The virtual environment and caches
+.venv/
+.pytest_cache/
+.ruff_cache/
