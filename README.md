@@ -20,6 +20,11 @@ Actions (standard runners cost nothing in a public repository); nothing runs on 
 >
 > Read: Power Maintenance Notice - 15.10.2026, …
 
+Then, silently, a picture of each block that names your areas, cut from KPLC's own PDF, with
+the names marked: yellow where KPLC spelt it as you did, orange where it wrote a variant the
+matcher allowed. Each caption gives the day, the area, the time, and the notice and page it came
+from.
+
 It sends an all-clear only when it has read every recent notice and the published schedule
 reaches tomorrow. Otherwise it says why: the site was down, a notice wouldn't read, or this week's
 notice isn't out yet. If an area is named but its date is mistyped beyond repair, it still tells
@@ -42,8 +47,13 @@ match exactly, so "Ruaka" never meets "Ruiru". A month KPLC mistyped
    secret):
    - `TELEGRAM_BOT_TOKEN`: the token from BotFather.
    - `TELEGRAM_CHAT_ID`: your Telegram user id for a private chat, or a group's id.
-   - `OUTAGE_AREAS`: your areas, `;` between areas and `|` between spellings of one area, e.g.
-     `Kahawa West; Spring Valley|Springvalley; Two Rivers|2 Rivers`.
+   - `OUTAGE_AREAS`: your areas, `;` between areas and `|` between spellings of one area, the
+     first spelling the name it reports, e.g.
+     `Kahawa West; Spring Valley|Springvalley; Two Rivers|2 Rivers`. List the spellings KPLC
+     uses; the matcher also allows a letter of difference on names of 9 letters or more.
+     Prefer the specific name over a common word: a bare town name can be several places. A
+     short name can be held to the counties it counts in with `@`, e.g.
+     `Kenyatta University|KU @ Nairobi, Kiambu`, so "KU Kitui Campus" is not taken for it.
      They stay secret: the public logs show only how many notices were read.
 3. **Try it**: Actions → *Daily outage report* → *Run workflow*. A manual run always sends.
 
@@ -57,6 +67,7 @@ emails you.
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West; Spring Valley"
 .venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --today 2026-11-26
+.venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --pictures out/   # the pictures too
 .venv/bin/python -m pytest -q
 ```
 

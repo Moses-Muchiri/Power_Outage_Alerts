@@ -155,3 +155,20 @@ def test_a_valid_date_with_the_wrong_weekday_is_corrected_from_the_notice_date()
     assert ruga.days == [date(2026, 11, 26)], "a November notice's 'Thursday 26.07' is Thursday 26 November"
     assert nowhere.days == [], "no Monday the 26th within three weeks: undated, never a July day"
     assert parse(text)[0].days == [date(2026, 7, 26)], "without the notice date it is taken as written"
+
+
+def test_an_area_held_to_counties_counts_only_there() -> None:
+    (ku,) = parse_areas("Kenyatta University|KU @ Nairobi, Kiambu")
+    assert ku.aliases == ("Kenyatta University", "KU") and ku.within == ("Nairobi", "Kiambu")
+    assert ku.allows("NAIROBI REGION", "") and ku.allows("NORTH EASTERN REGION", "PARTS OF KIAMBU COUNTY")
+    assert not ku.allows("NAIROBI REGION", "PARTS OF KITUI COUNTY"), "the county decides over the region"
+    assert ku.allows("", ""), "a block under no heading is not ruled out"
+    assert parse_areas("Ruaka")[0].allows("COAST REGION", "PARTS OF KILIFI COUNTY")
+    text = (
+        "NAIROBI REGION\nPARTS OF KITUI COUNTY\nAREA: KWA VONZA\nDATE: Thursday 22.10.2026\n"
+        "Seku University, KU Kitui Campus & adjacent customers.\n"
+    )
+    notice = Notice("N - 15.10.2026", "https://kplc.co.ke/s/N.pdf", date(2026, 10, 15))
+    reading = Reading(notices=[(notice, parse(text, date(2026, 10, 15)))])
+    assert hits(reading, [ku], date(2026, 10, 21)) == []
+    assert len(hits(reading, parse_areas("KU"), date(2026, 10, 21))) == 1

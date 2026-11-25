@@ -25,11 +25,12 @@ class Hit:
 
 @dataclass
 class Reading:
-    """What the run read: the notices, their blocks, and what could not be read."""
+    """What the run read: the notices, their blocks, their PDFs, and what could not be read."""
 
     notices: list[tuple[Notice, list[Interruption]]] = field(default_factory=list)
     failed: list[tuple[Notice, str]] = field(default_factory=list)
     listing_error: str = ""
+    pdfs: dict[str, bytes] = field(default_factory=dict)
 
     @property
     def last_day(self) -> date | None:
@@ -42,7 +43,11 @@ def hits(reading: Reading, areas: list[Area], start: date) -> list[Hit]:
     out: dict[tuple[str, str, date | None], Hit] = {}
     for notice, blocks in reading.notices:
         for block in blocks:
-            names = [area.name for area in areas if found(area, block.text)]
+            names = [
+                area.name
+                for area in areas
+                if area.allows(block.region, block.county) and found(area, block.text)
+            ]
             if not names:
                 continue
             days: list[date | None] = [d for d in block.days if d >= start] if block.days else [None]
@@ -117,3 +122,32 @@ def compose(reading: Reading, areas: list[Area], today: date) -> str:
     if len(message) > LIMIT:
         message = message[: LIMIT - 40].rsplit("\n", 1)[0] + "\n… (cut; see the notices)"
     return message
+
+
+def pictures(
+    reading: Reading, areas: list[Area], today: date, limit: int = 10
+) -> list[tuple[Hit, list[date]]]:
+    """The blocks to picture tonight: each block named from tomorrow on once, with its days, by day."""
+    tomorrow = today + timedelta(days=1)
+    grouped: dict[tuple[str, str, str], tuple[Hit, list[date]]] = {}
+    for hit in hits(reading, areas, tomorrow):
+        key = (hit.notice.url, hit.block.area, hit.block.places)
+        if key not in grouped:
+            grouped[key] = (hit, [])
+        if hit.day is not None:
+            grouped[key][1].append(hit.day)
+    return list(grouped.values())[:limit]
+
+
+def caption(hit: Hit, days: list[date], page: int, variants: bool) -> str:
+    """A picture's caption: when, the area, the time, which notice and page, and the colours."""
+    when = ", ".join(_day(d) for d in days) if days else "date unreadable"
+    text = (
+        f"<b>{html.escape(when)}</b> · {html.escape(hit.block.area)} · "
+        f"{html.escape(hit.block.time or 'time not given')}\n"
+        f"{_link(hit.notice)}, page {page}\n"
+        "🟨 as you spelt it"
+    )
+    if variants:
+        text += " · 🟧 KPLC's variant"
+    return text

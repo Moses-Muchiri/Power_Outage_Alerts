@@ -3,6 +3,7 @@
     python -m outage_alerts               # send (needs TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, OUTAGE_AREAS)
     python -m outage_alerts --dry-run     # print the message instead
     python -m outage_alerts --dry-run --today 2026-11-25 --areas "Kahawa West; Spring Valley|Springvalley"
+    python -m outage_alerts --dry-run --pictures out/   # also write the notice pictures there
 
 The log says only how much was read, never the areas or what matched: the repository is public.
 """
@@ -13,15 +14,17 @@ import argparse
 import os
 import sys
 from datetime import date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
 
 from . import kplc
-from .areas import parse_areas
+from .areas import Area, parse_areas
 from .notice import parse
-from .report import Reading, compose
-from .telegram import send
+from .report import Reading, caption, compose, pictures
+from .snip import snip
+from .telegram import send, send_photos
 
 NAIROBI = ZoneInfo("Africa/Nairobi")
 
@@ -40,7 +43,8 @@ def read(today: date, session: requests.Session) -> Reading:
         return reading
     for notice in kplc.recent(listed, today):
         try:
-            blocks = parse(kplc.pdf_text(kplc.fetch(notice.url, session)), notice.published)
+            data = kplc.fetch(notice.url, session)
+            blocks = parse(kplc.pdf_text(data), notice.published)
         except Exception as error:  # noqa: BLE001 (a broken PDF must not cost the whole report)
             reading.failed.append((notice, type(error).__name__))
             continue
@@ -48,7 +52,24 @@ def read(today: date, session: requests.Session) -> Reading:
             reading.failed.append((notice, "no areas found in it"))
             continue
         reading.notices.append((notice, blocks))
+        reading.pdfs[notice.url] = data
     return reading
+
+
+def photos(reading: Reading, areas: list[Area], today: date) -> tuple[list[tuple[bytes, str]], int]:
+    """Tonight's pictures (PNG, caption) and how many blocks could not be pictured."""
+    out, missed = [], 0
+    for hit, days in pictures(reading, areas, today):
+        try:
+            picture = snip(reading.pdfs[hit.notice.url], hit.block, areas)
+        except Exception:  # noqa: BLE001 (a picture that fails must not cost the report)
+            picture = None
+        if picture is None:
+            missed += 1
+            continue
+        variants = any(not exact for _, exact in picture.marked)
+        out.append((picture.png, caption(hit, days, picture.page, variants)))
+    return out, missed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print the message, send nothing")
     parser.add_argument("--today", type=date.fromisoformat, help="pretend it is this day (Nairobi)")
     parser.add_argument("--areas", help="areas to look for (default: $OUTAGE_AREAS)")
+    parser.add_argument("--pictures", type=Path, help="with --dry-run, write the notice pictures here")
     args = parser.parse_args(argv)
     areas = parse_areas(args.areas if args.areas is not None else os.environ.get("OUTAGE_AREAS", ""))
     if not areas:
@@ -67,8 +89,15 @@ def main(argv: list[str] | None = None) -> int:
     blocks = sum(len(b) for _, b in reading.notices)
     print(f"read {len(reading.notices)} notice(s), {blocks} area blocks; {len(reading.failed)} unreadable")
     message = compose(reading, areas, today)
+    shots, missed = photos(reading, areas, today)
+    print(f"{len(shots)} picture(s) of the notices; {missed} block(s) not found in their PDF")
     if args.dry_run:
         print(message)
+        if args.pictures:
+            args.pictures.mkdir(parents=True, exist_ok=True)
+            for k, (png, text) in enumerate(shots):
+                (args.pictures / f"notice{k}.png").write_bytes(png)
+                print(f"--- notice{k}.png\n{text}")
         return 0
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
     if not token or not chat:
@@ -76,6 +105,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     send(token, chat, message)
     print("sent")
+    if shots:
+        try:
+            send_photos(token, chat, shots)
+            print("pictures sent")
+        except RuntimeError as error:
+            print(f"pictures not sent: {error}", file=sys.stderr)
+            send(token, chat, "⚠️ The notice pictures didn't go through tonight; the list above stands.")
     return 1 if reading.listing_error else 0
 
 
