@@ -142,3 +142,16 @@ def test_telegram_refusals_raise_without_echoing_the_token(monkeypatch):
     with pytest.raises(RuntimeError) as error:
         telegram.send("123:SECRET", "42", "hi")
     assert "Unauthorized" in str(error.value) and "SECRET" not in str(error.value)
+
+
+def test_a_valid_date_with_the_wrong_weekday_is_corrected_from_the_notice_date():
+    text = (
+        "PARTS OF HOMA BAY COUNTY\nAREA: RUGA, NGERE, KIJAWA\n"
+        "DATE: Thursday 26.07.2026          TIME: 9.00 A.M. – 5.00 P.M.\n"
+        "Ruga, Akelle, Ngere & adjacent customers.\n"
+        "AREA: NOWHERE\nDATE: Monday 26.07.2026\nNowhere & adjacent customers.\n"
+    )
+    ruga, nowhere = parse(text, published=date(2026, 11, 19))
+    assert ruga.days == [date(2026, 11, 26)], "a November notice's 'Thursday 26.07' is Thursday 26 November"
+    assert nowhere.days == [], "no Monday the 26th within three weeks: undated, never a July day"
+    assert parse(text)[0].days == [date(2026, 7, 26)], "without the notice date it is taken as written"

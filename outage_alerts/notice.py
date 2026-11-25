@@ -39,26 +39,33 @@ class Interruption:
 def _days(text: str, near: date | None = None) -> list[date]:
     """The dates written in `text`; two joined by "to" or a dash are taken as a run of days.
 
-    A date KPLC mistyped ("Saturday 14.14.2026") is recovered when its weekday is written and
-    exactly one day in the three weeks after the notice (`near`) has that day number and weekday.
+    A date KPLC mistyped is checked against the weekday written before it and the notice's own
+    date (`near`): an impossible date ("Saturday 14.14.2026"), one whose weekday disagrees
+    ("Thursday 26.07.2026" in a November notice) or one far from the notice is replaced by the
+    single day in the three weeks after the notice with that day number and weekday. When no
+    single day fits, the date is dropped, so the block is reported as undated, never as past.
     """
     found: list[tuple[date, int, int]] = []
     for match in _DAY.finditer(text):
+        weekday = _WEEKDAY.search(text[: match.start()])
+        want = _WEEKDAYS.index(weekday[1].lower()) if weekday else None
         try:
-            found.append((date(int(match[3]), int(match[2]), int(match[1])), match.start(), match.end()))
+            written: date | None = date(int(match[3]), int(match[2]), int(match[1]))
         except ValueError:
-            weekday = _WEEKDAY.search(text[: match.start()])
-            if near is None or weekday is None:
-                continue
-            want = _WEEKDAYS.index(weekday[1].lower())
-            fits = [
-                near + timedelta(days=k)
-                for k in range(22)
-                if (near + timedelta(days=k)).day == int(match[1])
-                and (near + timedelta(days=k)).weekday() == want
-            ]
-            if len(fits) == 1:
-                found.append((fits[0], match.start(), match.end()))
+            written = None
+        plausible = written is not None and (
+            near is None
+            or ((want is None or written.weekday() == want) and -7 <= (written - near).days <= 28)
+        )
+        if plausible and written is not None:
+            found.append((written, match.start(), match.end()))
+            continue
+        if near is None or want is None:
+            continue
+        window = [near + timedelta(days=k) for k in range(22)]
+        fits = [d for d in window if d.day == int(match[1]) and d.weekday() == want]
+        if len(fits) == 1:
+            found.append((fits[0], match.start(), match.end()))
     days = [d for d, _, _ in found]
     if len(found) == 2:
         (first, _, first_end), (last, last_start, _) = found
