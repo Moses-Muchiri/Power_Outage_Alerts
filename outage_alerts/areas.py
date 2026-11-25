@@ -89,18 +89,17 @@ def spans(area: Area, tokens: list[str]) -> list[Span]:
 
     Every run of one to (alias words + 1) consecutive words is compared with each alias, spaces
     ignored, so "Spring Valley" meets "Springvalley" and "Spring Vally"; a run must match on its
-    own, never as part of a longer word. At each position an exact spelling wins over a variant,
-    then the longer run.
+    own, never as part of a longer word. Where runs overlap, the closest spelling wins, then the
+    longer run, then the earlier: "KM, Kenyatta University" is the exact two words, not a
+    three-word variant that swallows "KM".
     """
     targets = []
     for alias in area.aliases:
         target = norm(alias).replace(" ", "")
         if target:
             targets.append((alias, target, _slack(len(target)), len(norm(alias).split()) + 1))
-    out: list[Span] = []
-    start = 0
-    while start < len(tokens):
-        best: tuple[int, int, str] | None = None
+    candidates: list[tuple[int, int, int, str]] = []  # (distance, -size, start, alias)
+    for start in range(len(tokens)):
         for alias, target, slack, width in targets:
             for size in range(1, width + 1):
                 if start + size > len(tokens):
@@ -109,15 +108,17 @@ def spans(area: Area, tokens: list[str]) -> list[Span]:
                 if len(run) > len(target) + slack:
                     break
                 distance = _distance(run, target, slack)
-                if distance <= slack and (best is None or (distance, -size) < best[:2]):
-                    best = (distance, -size, alias)
-        if best is None:
-            start += 1
+                if distance <= slack:
+                    candidates.append((distance, -size, start, alias))
+    taken: set[int] = set()
+    out: list[Span] = []
+    for distance, negative, start, alias in sorted(candidates):
+        cover = set(range(start, start - negative))
+        if cover & taken:
             continue
-        distance, negative, alias = best
+        taken |= cover
         out.append(Span(start, start - negative, alias, distance == 0))
-        start -= negative
-    return out
+    return sorted(out, key=lambda span: span.start)
 
 
 def found(area: Area, text: str) -> str | None:

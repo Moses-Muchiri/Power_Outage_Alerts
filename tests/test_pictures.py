@@ -96,6 +96,9 @@ def test_spans_tell_an_exact_spelling_from_a_variant() -> None:
         ("Jacridge", True),
     ]
     assert spans(Area("Kiwanja", ("Kiwanja",)), norm("Kiwanda, Kiwanjas").split()) == []
+    ku = Area("Kenyatta University", ("Kenyatta University", "KU"))
+    found = spans(ku, norm("Farmers Choice, KM, Kenyatta University, Nyayo Est, KU Sch").split())
+    assert [(s.start, s.end, s.exact) for s in found] == [(3, 5, True), (7, 8, True)]
 
 
 def test_the_picture_is_the_block_in_its_column_with_the_names_marked() -> None:
