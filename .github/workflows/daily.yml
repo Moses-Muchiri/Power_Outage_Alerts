@@ -1,15 +1,25 @@
 name: Daily outage report
 
-# Every evening: read KPLC's planned-interruption notices from the last three weeks and send the
-# report for tomorrow (and the rest of the published schedule) to Telegram. A second, later run
-# is the backup: it sends only when the first scheduled run of the day did not succeed, since
-# GitHub sometimes delays or drops scheduled runs.
+# Twice a day: read KPLC's planned-interruption notices from the last three weeks and send a report
+# to Telegram. At 07:00 Nairobi it leads with today, at 22:00 with tomorrow, then the rest of the
+# published schedule.
+#
+# GitHub starts scheduled runs late, sometimes by hours, so the schedule below is the backup. An
+# always-on machine starts each report on time with
+#     gh workflow run daily.yml -f slot=morning   (or evening)
+# and a slot is sent once, whichever run gets there first. A run that starts after the next slot has
+# fallen due sends nothing: the next report says everything it would.
 
 on:
   schedule:
-    - cron: "17 16 * * *" # 19:17 Nairobi
-    - cron: "41 17 * * *" # 20:41 Nairobi, the backup
-  workflow_dispatch: # "Run workflow" on the Actions tab always sends
+    - cron: "7 4 * * *" # 07:07 Nairobi, the morning report (lines kept in step with outage_alerts/slot.py)
+    - cron: "7 19 * * *" # 22:07 Nairobi, the evening report
+  workflow_dispatch: # "Run workflow" on the Actions tab with no slot always sends
+    inputs:
+      slot:
+        description: "morning or evening: send that report unless it has gone (empty: send now)"
+        required: false
+        default: ""
 
 permissions:
   actions: write # read this workflow's runs, and keep its schedule enabled
@@ -24,35 +34,52 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Has tonight's report gone already?
-        id: done
-        if: github.event_name == 'schedule'
+      - uses: actions/checkout@v5
+
+      - name: Which report, and has it gone?
+        id: slot
         env:
           GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
+          SLOT: ${{ inputs.slot }}
         run: |
-          today=$(TZ=Africa/Nairobi date +%F)
-          sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow daily.yml --event schedule \
-            --status success --limit 20 --json createdAt \
-            --jq "[.[] | select((.createdAt | fromdate + 10800 | strftime(\"%Y-%m-%d\")) == \"$today\")] | length")
-          echo "sent=$sent" >> "$GITHUB_OUTPUT"
-          echo "successful scheduled runs earlier today (Nairobi): $sent"
-
-      - uses: actions/checkout@v5
-        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+          if [ -n "$CRON" ]; then python3 -m outage_alerts.slot --cron "$CRON" > slot.env
+          elif [ -n "$SLOT" ]; then python3 -m outage_alerts.slot --name "$SLOT" > slot.env
+          else python3 -m outage_alerts.slot > slot.env; echo "forced=true" >> slot.env
+          fi
+          cat slot.env | tee -a "$GITHUB_OUTPUT"
+          . ./slot.env
+          if [ "${forced:-}" = true ]; then echo "send=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$stale" = true ]; then
+            echo "the $name report fell due at $due and the next one is due now: this run sends nothing"
+            echo "send=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Sent already? Any other run of this workflow since the slot fell due whose send step
+          # succeeded. Runs never overlap (the concurrency group), so an earlier one has finished.
+          sent=0
+          for id in $(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily.yml/runs" \
+              -f created=">=$since" -F per_page=50 --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id"); do
+            ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" \
+              --jq '[.jobs[].steps[] | select(.name == "Send the report" and .conclusion == "success")] | length')
+            sent=$((sent + ok))
+          done
+          echo "runs since $since that sent the report: $sent"
+          if [ "$sent" -gt 0 ]; then echo "send=false" >> "$GITHUB_OUTPUT"; else echo "send=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Install
-        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+        if: steps.slot.outputs.send == 'true'
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --quiet -r requirements.txt
 
-      - name: Read KPLC's notices and send the report
-        if: github.event_name != 'schedule' || steps.done.outputs.sent == '0'
+      - name: Send the report
+        if: steps.slot.outputs.send == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OUTAGE_AREAS: ${{ secrets.OUTAGE_AREAS }}
-        run: .venv/bin/python -m outage_alerts
+          LEAD: ${{ steps.slot.outputs.lead }}
+        run: .venv/bin/python -m outage_alerts --lead "$LEAD"
 
       # GitHub pauses a public repository's schedules after 60 days without activity; re-enabling
       # the workflow from its own run keeps it going (the API route, no dummy commits).

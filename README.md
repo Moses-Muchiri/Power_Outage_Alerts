@@ -1,7 +1,8 @@
 # Power_Outage_Alerts
 
-A Telegram bot that tells you every evening whether Kenya Power (KPLC) has a planned power
-interruption for your areas tomorrow, and what else the published schedule holds for them.
+A Telegram bot that tells you twice a day whether Kenya Power (KPLC) has a planned power
+interruption for your areas: at 07:00 for today, at 22:00 for tomorrow, and what else the published
+schedule holds for them.
 
 It reads KPLC's own notices: the weekly **Power Maintenance Notice** and any **Special Power Supply
 Interruption Notice** on [kplc.co.ke/customer-support](https://www.kplc.co.ke/customer-support#powerschedule).
@@ -26,7 +27,7 @@ matcher allowed. Each caption gives the day, the area, the time, and the notice 
 from.
 
 It sends an all-clear only when it has read every recent notice and the published schedule
-reaches tomorrow. Otherwise it says why: the site was down, a notice wouldn't read, or this week's
+reaches the day it leads with. Otherwise it says why: the site was down, a notice wouldn't read, or this week's
 notice isn't out yet. If an area is named but its date is mistyped beyond repair, it still tells
 you and links the notice.
 
@@ -57,9 +58,20 @@ match exactly, so "Ruaka" never meets "Ruiru". A month KPLC mistyped
      They stay secret: the public logs show only how many notices were read.
 3. **Try it**: Actions → *Daily outage report* → *Run workflow*. A manual run always sends.
 
-It then runs at 19:17 Nairobi time every day. A backup run at 20:41 sends only if the first
-didn't succeed. A failed run (Telegram refused, or KPLC unreachable) turns red, and GitHub
-emails you.
+It then reports at 07:00 Nairobi time (leading with today) and 22:00 (leading with tomorrow). A
+failed run (Telegram refused, or KPLC unreachable) turns red, and GitHub emails you.
+
+**On time.** GitHub starts scheduled runs late, at times by hours (this repository's 19:17 runs began
+after 03:00). So the schedule (07:07 and 22:07) is the backup, and any always-on machine with
+[gh](https://cli.github.com) signed in can start each report on time, e.g. from its crontab:
+
+```cron
+0 7 * * *  gh workflow run daily.yml -R <you>/Power_Outage_Alerts -f slot=morning
+0 22 * * * gh workflow run daily.yml -R <you>/Power_Outage_Alerts -f slot=evening
+```
+
+Each report goes once, whichever run gets there first; a run that starts after the next report is
+due sends nothing. A manual run with no slot always sends.
 
 ## Run it locally
 
@@ -67,6 +79,8 @@ emails you.
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West; Spring Valley"
 .venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --today 2026-11-26
+.venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --lead 2026-11-26   # the morning report
+.venv/bin/python -m outage_alerts.slot   # which report the clock is in
 .venv/bin/python -m outage_alerts --dry-run --areas "Kahawa West" --pictures out/   # the pictures too
 .venv/bin/python -m pytest -q
 ```
@@ -75,7 +89,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 - Planned interruptions only: faults and emergency outages are never announced ahead.
 - It reads what KPLC publishes on its site. A notice posted only on X is missed.
-- GitHub can start a scheduled run late or skip one at busy times; the backup run covers that.
+- GitHub can start a scheduled run late or skip one at busy times. Without a machine starting the
+  reports, a report can come hours late, or not at all when the next one is already due.
 
 The first version (Selenium, an X cookie and Tesseract OCR) lives in this repository's history,
 commit `f00be69`.

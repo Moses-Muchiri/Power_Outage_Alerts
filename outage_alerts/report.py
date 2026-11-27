@@ -1,4 +1,5 @@
-"""The daily message: tomorrow first, then the rest of KPLC's published schedule for your areas."""
+"""The message: the day it leads with first (today in the morning, tomorrow in the evening), then the
+rest of KPLC's published schedule for your areas."""
 
 from __future__ import annotations
 
@@ -74,42 +75,54 @@ def _link(notice: Notice) -> str:
     return f'<a href="{html.escape(notice.url, quote=True)}">{html.escape(notice.title)}</a>'
 
 
-def compose(reading: Reading, areas: list[Area], today: date) -> str:
-    """The message for `today` (Nairobi): tomorrow, later days, then what was read."""
-    tomorrow = today + timedelta(days=1)
+def _when(lead: date, today: date) -> str:
+    """How the message names the day it leads with: "today", "tomorrow" or "on Sat 28 Nov"."""
+    if lead == today:
+        return "today"
+    if lead == today + timedelta(days=1):
+        return "tomorrow"
+    return f"on {_day(lead)}"
+
+
+def compose(reading: Reading, areas: list[Area], today: date, lead: date | None = None) -> str:
+    """The message sent on `today` (Nairobi), leading with `lead` (default tomorrow): that day, later
+    days, then what was read."""
+    lead = lead or today + timedelta(days=1)
+    when = _when(lead, today)
     names = ", ".join(a.name for a in areas)
     head = f"⚡ <b>KPLC planned outages</b> · {_day(today)}"
     if reading.listing_error:
+        moment = "this morning" if lead <= today else "tonight"
         return (
-            f"{head}\n\n⚠️ Couldn't read KPLC's notices tonight ({html.escape(reading.listing_error)}), "
+            f"{head}\n\n⚠️ Couldn't read KPLC's notices {moment} ({html.escape(reading.listing_error)}), "
             'so no all-clear. Check <a href="https://www.kplc.co.ke/customer-support#powerschedule">'
-            "KPLC's schedule</a>; I'll try again tomorrow."
+            "KPLC's schedule</a>; I'll try again at the next report."
         )
-    found_hits = hits(reading, areas, tomorrow)
-    soon = [h for h in found_hits if h.day == tomorrow]
-    later = [h for h in found_hits if h.day is not None and h.day > tomorrow]
+    found_hits = hits(reading, areas, lead)
+    soon = [h for h in found_hits if h.day == lead]
+    later = [h for h in found_hits if h.day is not None and h.day > lead]
     undated = [h for h in found_hits if h.day is None]
     last = reading.last_day
-    covered = last is not None and last >= tomorrow
+    covered = last is not None and last >= lead
     parts = [head, ""]
     if soon:
-        parts.append(f"⚠️ <b>Tomorrow, {_day(tomorrow)}</b>")
+        label = f"{when.capitalize()}, {_day(lead)}" if not when.startswith("on ") else _day(lead)
+        parts.append(f"⚠️ <b>{label}</b>")
         parts += [_line(h, places=True) for h in soon]
     elif covered and not reading.failed:
-        parts.append(f"✅ <b>No planned outage tomorrow</b> ({_day(tomorrow)}) for {html.escape(names)}.")
+        parts.append(f"✅ <b>No planned outage {when}</b> ({_day(lead)}) for {html.escape(names)}.")
     elif covered:
-        parts.append(f"✅ No planned outage tomorrow ({_day(tomorrow)}) in the notices I could read.")
+        parts.append(f"✅ No planned outage {when} ({_day(lead)}) in the notices I could read.")
     else:
         ends = f"ends {_day(last)}" if last else "has no dates I could read"
         parts.append(
-            f"ℹ️ KPLC's published schedule {ends}, so tomorrow ({_day(tomorrow)}) isn't covered yet: "
-            "no all-clear."
+            f"ℹ️ KPLC's published schedule {ends}, so {when} ({_day(lead)}) isn't covered yet: no all-clear."
         )
     if later:
         parts += ["", "<b>Later in the published schedule</b>"]
         for hit in later:
             parts.append(f"{_day(hit.day)}: " + _line(hit, places=False)[2:])
-    elif covered and last is not None and last > tomorrow:
+    elif covered and last is not None and last > lead:
         parts += ["", f"Nothing else listed for your areas through {_day(last)}."]
     if undated:
         parts += ["", "<b>Named, but the date didn't read; check the notice</b>"]
@@ -125,12 +138,13 @@ def compose(reading: Reading, areas: list[Area], today: date) -> str:
 
 
 def pictures(
-    reading: Reading, areas: list[Area], today: date, limit: int = 10
+    reading: Reading, areas: list[Area], today: date, limit: int = 10, lead: date | None = None
 ) -> list[tuple[Hit, list[date]]]:
-    """The blocks to picture tonight: each block named from tomorrow on once, with its days, by day."""
-    tomorrow = today + timedelta(days=1)
+    """The blocks to picture: each block named from `lead` (default tomorrow) on once, with its days,
+    by day."""
+    lead = lead or today + timedelta(days=1)
     grouped: dict[tuple[str, str, str], tuple[Hit, list[date]]] = {}
-    for hit in hits(reading, areas, tomorrow):
+    for hit in hits(reading, areas, lead):
         key = (hit.notice.url, hit.block.area, hit.block.places)
         if key not in grouped:
             grouped[key] = (hit, [])

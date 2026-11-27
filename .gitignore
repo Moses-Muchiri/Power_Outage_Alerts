@@ -29,3 +29,4 @@ env/
 .venv/
 .pytest_cache/
 .ruff_cache/
+slot.env

@@ -1,6 +1,7 @@
-"""Read KPLC's recent notices and send tonight's report.
+"""Read KPLC's recent notices and send the report: today first in the morning, tomorrow first at night.
 
     python -m outage_alerts               # send (needs TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, OUTAGE_AREAS)
+    python -m outage_alerts --lead 2026-11-28   # lead with that day (default: tomorrow)
     python -m outage_alerts --dry-run     # print the message instead
     python -m outage_alerts --dry-run --today 2026-11-25 --areas "Kahawa West; Spring Valley|Springvalley"
     python -m outage_alerts --dry-run --pictures out/   # also write the notice pictures there
@@ -56,10 +57,12 @@ def read(today: date, session: requests.Session) -> Reading:
     return reading
 
 
-def photos(reading: Reading, areas: list[Area], today: date) -> tuple[list[tuple[bytes, str]], int]:
-    """Tonight's pictures (PNG, caption) and how many blocks could not be pictured."""
+def photos(
+    reading: Reading, areas: list[Area], today: date, lead: date | None = None
+) -> tuple[list[tuple[bytes, str]], int]:
+    """The report's pictures (PNG, caption) and how many blocks could not be pictured."""
     out, missed = [], 0
-    for hit, days in pictures(reading, areas, today):
+    for hit, days in pictures(reading, areas, today, lead=lead):
         try:
             picture = snip(reading.pdfs[hit.notice.url], hit.block, areas)
         except Exception:  # noqa: BLE001 (a picture that fails must not cost the report)
@@ -76,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dry-run", action="store_true", help="print the message, send nothing")
     parser.add_argument("--today", type=date.fromisoformat, help="pretend it is this day (Nairobi)")
+    parser.add_argument("--lead", type=date.fromisoformat, help="the day to lead with (default: tomorrow)")
     parser.add_argument("--areas", help="areas to look for (default: $OUTAGE_AREAS)")
     parser.add_argument("--pictures", type=Path, help="with --dry-run, write the notice pictures here")
     args = parser.parse_args(argv)
@@ -88,8 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         reading = read(today, session)
     blocks = sum(len(b) for _, b in reading.notices)
     print(f"read {len(reading.notices)} notice(s), {blocks} area blocks; {len(reading.failed)} unreadable")
-    message = compose(reading, areas, today)
-    shots, missed = photos(reading, areas, today)
+    message = compose(reading, areas, today, lead=args.lead)
+    shots, missed = photos(reading, areas, today, lead=args.lead)
     print(f"{len(shots)} picture(s) of the notices; {missed} block(s) not found in their PDF")
     if args.dry_run:
         print(message)
@@ -111,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             print("pictures sent")
         except RuntimeError as error:
             print(f"pictures not sent: {error}", file=sys.stderr)
-            send(token, chat, "⚠️ The notice pictures didn't go through tonight; the list above stands.")
+            send(token, chat, "⚠️ The notice pictures didn't go through this time; the list above stands.")
     return 1 if reading.listing_error else 0
 
 

@@ -116,6 +116,9 @@ def test_no_all_clear_when_the_listing_or_a_notice_cannot_be_read():
     areas = parse_areas("Gitambaya")
     down = compose(Reading(listing_error="ConnectTimeout"), areas, date(2026, 11, 25))
     assert "Couldn't read KPLC's notices tonight (ConnectTimeout), so no all-clear" in down
+    day = date(2026, 11, 25)
+    morning = compose(Reading(listing_error="ConnectTimeout"), areas, day, lead=day)
+    assert "Couldn't read KPLC's notices this morning" in morning
     reading = _reading()
     reading.failed.append(
         (Notice("Special Notice - 24.11.2026", "https://kplc.co.ke/s.pdf", None), "PDFSyntaxError")
@@ -172,3 +175,19 @@ def test_an_area_held_to_counties_counts_only_there() -> None:
     reading = Reading(notices=[(notice, parse(text, date(2026, 10, 15)))])
     assert hits(reading, [ku], date(2026, 10, 21)) == []
     assert len(hits(reading, parse_areas("KU"), date(2026, 10, 21))) == 1
+
+
+def test_the_morning_report_leads_with_today():
+    areas = parse_areas("Peponi Gardens; Gitambaya")
+    morning = compose(_reading(), areas, date(2026, 11, 26), lead=date(2026, 11, 26))
+    assert "⚠️ <b>Today, Thu 26 Nov</b>" in morning and "Tomorrow" not in morning
+    clear = compose(_reading(), parse_areas("Gitambaya"), date(2026, 11, 27), lead=date(2026, 11, 27))
+    assert "✅ <b>No planned outage today</b> (Fri 27 Nov) for Gitambaya." in clear
+
+
+def test_a_late_evening_report_names_its_day_after_midnight():
+    # The 22:00 report for Thu 26 Nov, started after midnight, still leads with Thursday: now "today".
+    late = compose(_reading(), parse_areas("Peponi Gardens"), date(2026, 11, 26), lead=date(2026, 11, 26))
+    assert "⚠️ <b>Today, Thu 26 Nov</b>" in late
+    ahead = compose(_reading(), parse_areas("Peponi Gardens"), date(2026, 11, 24), lead=date(2026, 11, 26))
+    assert "⚠️ <b>Thu 26 Nov</b>" in ahead
